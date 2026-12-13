@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Add Android platform & apply icon + permissions
+      - name: Add Android platform & configure Google Auth + Permissions
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -36,9 +36,37 @@ jobs:
             rm -rf android/app/src/main/res/mipmap-anydpi-v26
             cp -r android-icons/* android/app/src/main/res/
           fi
-          node -e "const fs=require('fs'),p='android/app/src/main/AndroidManifest.xml';let t=fs.readFileSync(p,'utf8');['android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.VIBRATE'].forEach(k=>{const tag='<uses-permission android:name=\"'+k+'\" />';if(!t.includes(k))t=t.replace('<application','    '+tag+'\n    <application');});fs.writeFileSync(p,t);"
-          node -e "const fs=require('fs'),p='android/app/build.gradle';if(fs.existsSync(p)){let t=fs.readFileSync(p,'utf8');const vc=Number(process.env.GITHUB_RUN_NUMBER||1);t=t.replace(/versionCode\s+\d+/,'versionCode '+vc).replace(/versionName\s+\"[^\"]+\"/,'versionName \"1.0.'+vc+'\"');fs.writeFileSync(p,t);}"
-          node -e "const fs=require('fs'),p='android/app/src/main/java/com/eld5la2/games/MainActivity.java';if(fs.existsSync(p)){let t=fs.readFileSync(p,'utf8');if(!t.includes('RECORD_AUDIO')){t=t.replace('public class MainActivity extends BridgeActivity {','import android.Manifest;\nimport android.content.pm.PackageManager;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\n\npublic class MainActivity extends BridgeActivity {\n  @Override\n  public void onStart() {\n    super.onStart();\n    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);\n    }\n  }');fs.writeFileSync(p,t);}}"
+          node -e "
+            const fs = require('fs');
+            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.VIBRATE', 'android.permission.INTERNET'].forEach(perm => {
+              const tag = '<uses-permission android:name=\"' + perm + '\" />';
+              if (!manifest.includes(perm)) manifest = manifest.replace('<application', '    ' + tag + '\n    <application');
+            });
+            fs.writeFileSync(manifestPath, manifest);
+
+            const stringsPath = 'android/app/src/main/res/values/strings.xml';
+            if (fs.existsSync(stringsPath)) {
+              let strings = fs.readFileSync(stringsPath, 'utf8');
+              if (!strings.includes('server_client_id')) {
+                strings = strings.replace('</resources>', '    <string name=\"server_client_id\">797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com</string>\n</resources>');
+                fs.writeFileSync(stringsPath, strings);
+              }
+            }
+
+            const mainActPath = 'android/app/src/main/java/com/eld5la2/games/MainActivity.java';
+            if (fs.existsSync(mainActPath)) {
+              let java = fs.readFileSync(mainActPath, 'utf8');
+              if (!java.includes('GoogleAuth')) {
+                java = java.replace('import com.getcapacitor.BridgeActivity;',
+                  'import android.os.Bundle;\nimport android.Manifest;\nimport android.content.pm.PackageManager;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\nimport com.getcapacitor.BridgeActivity;\nimport com.codetrixstudio.capacitor.GoogleAuth.GoogleAuth;');
+                java = java.replace('public class MainActivity extends BridgeActivity {',
+                  'public class MainActivity extends BridgeActivity {\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    registerPlugin(GoogleAuth.class);\n    super.onCreate(savedInstanceState);\n  }\n  @Override\n  public void onStart() {\n    super.onStart();\n    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);\n    }\n  }');
+                fs.writeFileSync(mainActPath, java);
+              }
+            }
+          "
           npx cap sync android
 
       - name: Build Debug APK
