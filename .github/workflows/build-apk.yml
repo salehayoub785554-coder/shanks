@@ -29,13 +29,10 @@ jobs:
 
       - name: Configure Google Auth & Android Platform
         run: |
-          # حفظ أي نسخة موجودة من google-services.json قبل إعادة إنشاء مجلد android
           if [ -f "google-services.json" ]; then
             cp google-services.json /tmp/google-services.json
           elif [ -f "android/app/google-services.json" ]; then
             cp android/app/google-services.json /tmp/google-services.json
-          elif [ -f "android/app/google-servicea.json" ]; then
-            cp android/app/google-servicea.json /tmp/google-services.json
           fi
 
           if [ ! -f "android/gradlew" ]; then
@@ -45,7 +42,6 @@ jobs:
 
           mkdir -p android/app/src/main/res
 
-          # استعادة google-services.json إلى مساره الصحيح داخل android/app
           if [ -f "/tmp/google-services.json" ]; then
             cp /tmp/google-services.json android/app/google-services.json
             echo "SUCCESS: Copied google-services.json to android/app/google-services.json"
@@ -59,28 +55,21 @@ jobs:
           node -e "
             const fs = require('fs');
 
-            // 1. Extract Web Client ID (client_type === 3) from google-services.json
             let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
             const gsPath = 'android/app/google-services.json';
             if (fs.existsSync(gsPath)) {
               const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
-              console.log('Firebase Project ID:', gs.project_info && gs.project_info.project_id);
               const clients = gs.client || [];
               for (const c of clients) {
-                console.log('Package in google-services.json:', c.client_info?.android_client_info?.package_name);
-                const oauthList = c.oauth_client || [];
-                console.log('OAuth clients found:', JSON.stringify(oauthList));
-                const webClient = oauthList.find(o => o.client_type === 3);
+                const webClient = (c.oauth_client || []).find(o => o.client_type === 3);
                 if (webClient && webClient.client_id) {
                   webClientId = webClient.client_id;
-                  console.log('USING EXTRACTED WEB CLIENT ID:', webClientId);
                 }
               }
-            } else {
-              console.error('WARNING: android/app/google-services.json NOT FOUND!');
             }
+            console.log('FINAL WEB CLIENT ID:', webClientId);
 
-            // 2. Update capacitor.config.json with GoogleAuth plugin config
+            // 1. Update capacitor.config.json
             const capConfigPath = 'capacitor.config.json';
             if (fs.existsSync(capConfigPath)) {
               const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
@@ -88,12 +77,13 @@ jobs:
               capCfg.plugins.GoogleAuth = {
                 scopes: ['profile', 'email'],
                 serverClientId: webClientId,
+                androidClientId: webClientId,
                 forceCodeForRefreshToken: true
               };
               fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
             }
 
-            // 3. Inject Native Google Sign-In into www/index.html using extracted webClientId
+            // 2. Inject Native Google Sign-In into www/index.html
             const htmlPath = 'www/index.html';
             if (fs.existsSync(htmlPath)) {
               let html = fs.readFileSync(htmlPath, 'utf8');
@@ -101,7 +91,9 @@ jobs:
               <script>
               (function() {
                 const CLIENT_ID = '\${webClientId}';
+                let gAuthInitialized = false;
                 function initGAuth() {
+                  if (gAuthInitialized) return;
                   if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
                     try {
                       window.Capacitor.Plugins.GoogleAuth.initialize({
@@ -109,6 +101,7 @@ jobs:
                         scopes: ['profile', 'email'],
                         grantOfflineAccess: true
                       });
+                      gAuthInitialized = true;
                     } catch (e) {}
                   }
                 }
@@ -136,7 +129,7 @@ jobs:
                       return profile;
                     }
                   } catch (err) {
-                    alert('خطأ في تسجيل Google: ' + (err.message || JSON.stringify(err)));
+                    alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
                   }
                 };
 
@@ -159,7 +152,7 @@ jobs:
               }
             }
 
-            // 4. Update AndroidManifest.xml
+            // 3. Update AndroidManifest.xml
             const manifestPath = 'android/app/src/main/AndroidManifest.xml';
             if (fs.existsSync(manifestPath)) {
               let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -170,16 +163,19 @@ jobs:
               fs.writeFileSync(manifestPath, manifest);
             }
 
-            // 5. Update strings.xml with server_client_id
+            // 4. Update strings.xml with BOTH server_client_id and default_web_client_id
             const stringsPath = 'android/app/src/main/res/values/strings.xml';
             if (fs.existsSync(stringsPath)) {
               let strings = fs.readFileSync(stringsPath, 'utf8');
               strings = strings.replace(/<string name=\"server_client_id\">.*?<\/string>\n?/g, '');
-              strings = strings.replace('</resources>', '    <string name=\"server_client_id\">' + webClientId + '</string>\n</resources>');
+              strings = strings.replace(/<string name=\"default_web_client_id\">.*?<\/string>\n?/g, '');
+              strings = strings.replace('</resources>',
+                '    <string name=\"server_client_id\">' + webClientId + '</string>\n' +
+                '    <string name=\"default_web_client_id\">' + webClientId + '</string>\n</resources>');
               fs.writeFileSync(stringsPath, strings);
             }
 
-            // 6. Register GoogleAuth in MainActivity.java
+            // 5. Register GoogleAuth in MainActivity.java
             const mainActPath = 'android/app/src/main/java/com/eld5la2/games/MainActivity.java';
             if (fs.existsSync(mainActPath)) {
               let java = fs.readFileSync(mainActPath, 'utf8');
