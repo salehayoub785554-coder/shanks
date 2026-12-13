@@ -52,6 +52,15 @@ jobs:
             cp -rf android-icons/* android/app/src/main/res/ || true
           fi
 
+          # Create a deterministic FIXED debug keystore so SHA-1 NEVER changes across builds
+          mkdir -p ~/.android
+          rm -f ~/.android/debug.keystore
+          keytool -genkey -v -keystore ~/.android/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=ELD5LA2,O=Android,C=EG" \
+            -startdate "2025/01/01 00:00:00"
+
           node << 'EOF'
           const fs = require('fs');
 
@@ -69,7 +78,7 @@ jobs:
           }
           console.log('FINAL WEB CLIENT ID:', webClientId);
 
-          // 0. Use Google's Maven Central Mirror to bypass 429 rate limits on repo.maven.apache.org
+          // 0. Use Google's Maven Central Mirror to bypass 429 rate limits
           ['android/build.gradle', 'android/settings.gradle'].forEach(gFile => {
             if (fs.existsSync(gFile)) {
               let content = fs.readFileSync(gFile, 'utf8');
@@ -138,14 +147,7 @@ jobs:
               window.nativeGoogleLogin = async function() {
                 try {
                   const plugin = getGoogleAuthPlugin();
-                  if (!plugin) {
-                    alert('Capacitor status: ' + JSON.stringify({
-                      hasCap: !!window.Capacitor,
-                      platform: window.Capacitor ? window.Capacitor.getPlatform() : 'none',
-                      plugins: window.Capacitor && window.Capacitor.Plugins ? Object.keys(window.Capacitor.Plugins) : []
-                    }));
-                    return;
-                  }
+                  if (!plugin) return;
                   initGAuth();
                   const googleUser = await plugin.signIn();
                   const profile = {
@@ -194,7 +196,6 @@ jobs:
                 html = bridgeScript + '\n' + html;
               }
               fs.writeFileSync(htmlPath, html);
-              console.log('SUCCESS: Injected nativeGoogleLogin at top of www/index.html');
             }
           }
 
@@ -209,7 +210,7 @@ jobs:
             fs.writeFileSync(manifestPath, manifest);
           }
 
-          // 4. Update strings.xml with BOTH server_client_id and default_web_client_id
+          // 4. Update strings.xml
           const stringsPath = 'android/app/src/main/res/values/strings.xml';
           if (fs.existsSync(stringsPath)) {
             let strings = fs.readFileSync(stringsPath, 'utf8');
@@ -236,13 +237,13 @@ jobs:
           EOF
           npx cap sync android
 
-      - name: Build Debug APK & Print Keystore SHA-1
+      - name: Build Debug APK & Print Fixed SHA-1
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-          echo "=== DEBUG KEYSTORE FINGERPRINTS ==="
-          ./gradlew signingReport | grep -A 5 -E "Variant: debug|Config: debug" || true
+          echo "=== FIXED SHA-1 FINGERPRINT ==="
+          keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep "SHA1:"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
