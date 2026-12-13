@@ -2,7 +2,6 @@
   "appId": "com.eld5la2.games",
   "appName": "EL D5LA2",
   "webDir": "www",
-  "bundledWebRuntime": false,
   "plugins": {
     "GoogleAuth": {
       "scopes": ["profile", "email"],
