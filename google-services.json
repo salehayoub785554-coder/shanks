@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "797630762627-1hpi4jvvkqvuhu8s57kbqukt1okei12l.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.eld5la2.games",
+            "certificate_hash": "7e7bc24cdf6120f7db7730d06927056b91b66f2d"
+          }
+        },
+        {
           "client_id": "797630762627-a50in64vjfogo6irfvrene00f882c703.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
