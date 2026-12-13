@@ -52,163 +52,189 @@ jobs:
             cp -rf android-icons/* android/app/src/main/res/ || true
           fi
 
-          node -e "
-            const fs = require('fs');
+          node << 'EOF'
+          const fs = require('fs');
 
-            let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
-            const gsPath = 'android/app/google-services.json';
-            if (fs.existsSync(gsPath)) {
-              const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
-              const clients = gs.client || [];
-              for (const c of clients) {
-                const webClient = (c.oauth_client || []).find(o => o.client_type === 3);
-                if (webClient && webClient.client_id) {
-                  webClientId = webClient.client_id;
-                }
+          let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+          const gsPath = 'android/app/google-services.json';
+          if (fs.existsSync(gsPath)) {
+            const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
+            const clients = gs.client || [];
+            for (const c of clients) {
+              const webClient = (c.oauth_client || []).find(o => o.client_type === 3);
+              if (webClient && webClient.client_id) {
+                webClientId = webClient.client_id;
               }
             }
-            console.log('FINAL WEB CLIENT ID:', webClientId);
+          }
+          console.log('FINAL WEB CLIENT ID:', webClientId);
 
-            // 1. Update capacitor.config.json
-            const capConfigPath = 'capacitor.config.json';
-            if (fs.existsSync(capConfigPath)) {
-              const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
-              capCfg.plugins = capCfg.plugins || {};
-              capCfg.plugins.GoogleAuth = {
-                scopes: ['profile', 'email'],
-                serverClientId: webClientId,
-                androidClientId: webClientId,
-                forceCodeForRefreshToken: true
+          // 1. Update capacitor.config.json
+          const capConfigPath = 'capacitor.config.json';
+          if (fs.existsSync(capConfigPath)) {
+            const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
+            capCfg.plugins = capCfg.plugins || {};
+            capCfg.plugins.GoogleAuth = {
+              scopes: ['profile', 'email'],
+              serverClientId: webClientId,
+              androidClientId: webClientId,
+              forceCodeForRefreshToken: true
+            };
+            fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
+          }
+
+          // 2. Inject Native Google Sign-In at the VERY TOP of www/index.html
+          const htmlPath = 'www/index.html';
+          if (fs.existsSync(htmlPath)) {
+            let html = fs.readFileSync(htmlPath, 'utf8');
+            const bridgeScript = `
+            <script>
+            (function() {
+              const CLIENT_ID = '${webClientId}';
+              let gAuthInitialized = false;
+
+              function getGoogleAuthPlugin() {
+                if (!window.Capacitor) return null;
+                if (window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                  return window.Capacitor.Plugins.GoogleAuth;
+                }
+                if (typeof window.Capacitor.registerPlugin === 'function') {
+                  try {
+                    return window.Capacitor.registerPlugin('GoogleAuth');
+                  } catch (e) {}
+                }
+                return null;
+              }
+
+              function initGAuth() {
+                if (gAuthInitialized) return;
+                const plugin = getGoogleAuthPlugin();
+                if (plugin && typeof plugin.initialize === 'function') {
+                  try {
+                    plugin.initialize({
+                      clientId: CLIENT_ID,
+                      scopes: ['profile', 'email'],
+                      grantOfflineAccess: true
+                    });
+                    gAuthInitialized = true;
+                  } catch (e) {}
+                }
+              }
+              document.addEventListener('deviceready', initGAuth);
+              window.addEventListener('DOMContentLoaded', initGAuth);
+              window.addEventListener('load', initGAuth);
+
+              window.nativeGoogleLogin = async function() {
+                try {
+                  const plugin = getGoogleAuthPlugin();
+                  if (!plugin) {
+                    alert('Capacitor status: ' + JSON.stringify({
+                      hasCap: !!window.Capacitor,
+                      platform: window.Capacitor ? window.Capacitor.getPlatform() : 'none',
+                      plugins: window.Capacitor && window.Capacitor.Plugins ? Object.keys(window.Capacitor.Plugins) : []
+                    }));
+                    return;
+                  }
+                  initGAuth();
+                  const googleUser = await plugin.signIn();
+                  const profile = {
+                    uid: googleUser.id || ('g_' + Date.now()),
+                    name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
+                    email: googleUser.email,
+                    photo: googleUser.imageUrl || ''
+                  };
+                  localStorage.setItem('eld5la2_user', JSON.stringify(profile));
+                  localStorage.setItem('playerName', profile.name);
+                  if (typeof window.onGoogleAuthSuccess === 'function') {
+                    window.onGoogleAuthSuccess(profile);
+                  } else {
+                    location.reload();
+                  }
+                  return profile;
+                } catch (err) {
+                  alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
+                }
               };
-              fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
-            }
 
-            // 2. Inject Native Google Sign-In at the VERY TOP of www/index.html
-            const htmlPath = 'www/index.html';
-            if (fs.existsSync(htmlPath)) {
-              let html = fs.readFileSync(htmlPath, 'utf8');
-              const bridgeScript = \`
-              <script>
-              (function() {
-                const CLIENT_ID = '\${webClientId}';
-                let gAuthInitialized = false;
+              document.addEventListener('click', function(e) {
+                const btn = e.target.closest('button, [role="button"], a, div');
+                if (btn && btn.innerText && btn.innerText.length < 60 && /gmail|google|جوجل|جي ميل/i.test(btn.innerText)) {
+                  e.preventDefault();
+                  e.stopImmediatePropagation();
+                  window.nativeGoogleLogin();
+                }
+              }, true);
 
-                function getGoogleAuthPlugin() {
-                  if (!window.Capacitor) return null;
-                  if (window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
-                    return window.Capacitor.Plugins.GoogleAuth;
-                  }
-                  if (typeof window.Capacitor.registerPlugin === 'function') {
-                    try {
-                      return window.Capacitor.registerPlugin('GoogleAuth');
-                    } catch (e) {}
-                  }
+              const origPrompt = window.prompt;
+              window.prompt = function(msg, def) {
+                if (msg && /gmail|google|بريدك/i.test(msg)) {
+                  window.nativeGoogleLogin();
                   return null;
                 }
-
-                function initGAuth() {
-                  if (gAuthInitialized) return;
-                  const plugin = getGoogleAuthPlugin();
-                  if (plugin && typeof plugin.initialize === 'function') {
-                    try {
-                      plugin.initialize({
-                        clientId: CLIENT_ID,
-                        scopes: ['profile', 'email'],
-                        grantOfflineAccess: true
-                      });
-                      gAuthInitialized = true;
-                    } catch (e) {}
-                  }
-                }
-                document.addEventListener('deviceready', initGAuth);
-                window.addEventListener('DOMContentLoaded', initGAuth);
-                window.addEventListener('load', initGAuth);
-
-                window.nativeGoogleLogin = async function() {
-                  try {
-                    const plugin = getGoogleAuthPlugin();
-                    if (!plugin) {
-                      alert('Capacitor status: ' + JSON.stringify({
-                        hasCap: !!window.Capacitor,
-                        platform: window.Capacitor ? window.Capacitor.getPlatform() : 'none',
-                        plugins: window.Capacitor && window.Capacitor.Plugins ? Object.keys(window.Capacitor.Plugins) : []
-                      }));
-                      return;
-                    }
-                    initGAuth();
-                    const googleUser = await plugin.signIn();
-                    const profile = {
-                      uid: googleUser.id || ('g_' + Date.now()),
-                      name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
-                      email: googleUser.email,
-                      photo: googleUser.imageUrl || ''
-                    };
-                    localStorage.setItem('eld5la2_user', JSON.stringify(profile));
-                    localStorage.setItem('playerName', profile.name);
-                    if (typeof window.onGoogleAuthSuccess === 'function') {
-                      window.onGoogleAuthSuccess(profile);
-                    } else {
-                      location.reload();
-                    }
-                    return profile;
-                  } catch (err) {
-                    alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
-                  }
-                };
-
-                document.addEventListener('click', function(e) {
-                  const btn = e.target.closest('button, [role="button"], a, div');
-                  if (btn && btn.innerText && btn.innerText.length < 60 && /gmail|google|جوجل|جي ميل/i.test(btn.innerText)) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    window.nativeGoogleLogin();
-                  }
-                }, true);
-
-                const origPrompt = window.prompt;
-                window.prompt = function(msg, def) {
-                  if (msg && /gmail|google|بريدك/i.test(msg)) {
-                    window.nativeGoogleLogin();
-                    return null;
-                  }
-                  return origPrompt.apply(this, arguments);
-                };
-              })();
-              </script>
-              \`;
-              if (!html.includes('nativeGoogleLogin')) {
-                if (/<head[^>]*>/i.test(html)) {
-                  html = html.replace(/<head[^>]*>/i, match => match + '\n' + bridgeScript);
-                } else {
-                  html = bridgeScript + '\n' + html;
-                }
-                fs.writeFileSync(htmlPath, html);
-                console.log('SUCCESS: Injected nativeGoogleLogin at top of www/index.html');
+                return origPrompt.apply(this, arguments);
+              };
+            })();
+            </script>
+            `;
+            if (!html.includes('nativeGoogleLogin')) {
+              if (/<head[^>]*>/i.test(html)) {
+                html = html.replace(/<head[^>]*>/i, match => match + '\n' + bridgeScript);
+              } else {
+                html = bridgeScript + '\n' + html;
               }
+              fs.writeFileSync(htmlPath, html);
+              console.log('SUCCESS: Injected nativeGoogleLogin at top of www/index.html');
             }
+          }
 
-            // 3. Update AndroidManifest.xml
-            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
-            if (fs.existsSync(manifestPath)) {
-              let manifest = fs.readFileSync(manifestPath, 'utf8');
-              ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.VIBRATE', 'android.permission.INTERNET'].forEach(perm => {
-                const tag = '<uses-permission android:name=\"' + perm + '\" />';
-                if (!manifest.includes(perm)) manifest = manifest.replace('<application', '    ' + tag + '\n    <application');
-              });
-              fs.writeFileSync(manifestPath, manifest);
+          // 3. Update AndroidManifest.xml
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          if (fs.existsSync(manifestPath)) {
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.VIBRATE', 'android.permission.INTERNET'].forEach(perm => {
+              const tag = '<uses-permission android:name="' + perm + '" />';
+              if (!manifest.includes(perm)) manifest = manifest.replace('<application', '    ' + tag + '\n    <application');
+            });
+            fs.writeFileSync(manifestPath, manifest);
+          }
+
+          // 4. Update strings.xml with BOTH server_client_id and default_web_client_id
+          const stringsPath = 'android/app/src/main/res/values/strings.xml';
+          if (fs.existsSync(stringsPath)) {
+            let strings = fs.readFileSync(stringsPath, 'utf8');
+            strings = strings.replace(/<string name="server_client_id">.*?<\/string>\n?/g, '');
+            strings = strings.replace(/<string name="default_web_client_id">.*?<\/string>\n?/g, '');
+            strings = strings.replace('</resources>',
+              '    <string name="server_client_id">' + webClientId + '</string>\n' +
+              '    <string name="default_web_client_id">' + webClientId + '</string>\n</resources>');
+            fs.writeFileSync(stringsPath, strings);
+          }
+
+          // 5. Register GoogleAuth in MainActivity.java
+          const mainActPath = 'android/app/src/main/java/com/eld5la2/games/MainActivity.java';
+          if (fs.existsSync(mainActPath)) {
+            let java = fs.readFileSync(mainActPath, 'utf8');
+            if (!java.includes('GoogleAuth')) {
+              java = java.replace('import com.getcapacitor.BridgeActivity;',
+                'import android.os.Bundle;\nimport android.Manifest;\nimport android.content.pm.PackageManager;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\nimport com.getcapacitor.BridgeActivity;\nimport com.codetrixstudio.capacitor.GoogleAuth.GoogleAuth;');
+              java = java.replace('public class MainActivity extends BridgeActivity {',
+                'public class MainActivity extends BridgeActivity {\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    registerPlugin(GoogleAuth.class);\n    super.onCreate(savedInstanceState);\n  }\n  @Override\n  public void onStart() {\n    super.onStart();\n    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);\n    }\n  }');
+              fs.writeFileSync(mainActPath, java);
             }
+          }
+          EOF
+          npx cap sync android
 
-            // 4. Update strings.xml with BOTH server_client_id and default_web_client_id
-            const stringsPath = 'android/app/src/main/res/values/strings.xml';
-            if (fs.existsSync(stringsPath)) {
-              let strings = fs.readFileSync(stringsPath, 'utf8');
-              strings = strings.replace(/<string name=\"server_client_id\">.*?<\/string>\n?/g, '');
-              strings = strings.replace(/<string name=\"default_web_client_id\">.*?<\/string>\n?/g, '');
-              strings = strings.replace('</resources>',
-                '    <string name=\"server_client_id\">' + webClientId + '</string>\n' +
-                '    <string name=\"default_web_client_id\">' + webClientId + '</string>\n</resources>');
-              fs.writeFileSync(stringsPath, strings);
-            }
+      - name: Build Debug APK & Print Keystore SHA-1
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          echo "=== DEBUG KEYSTORE FINGERPRINTS ==="
+          ./gradlew signingReport | grep -A 5 -E "Variant: debug|Config: debug" || true
 
-            // 5. Register GoogleAuth in MainActivity.java
-            const mainActPath = 'android/app/src/main/java/com/eld5la2/games/
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: el-d5la2-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
