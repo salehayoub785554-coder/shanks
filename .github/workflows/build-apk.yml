@@ -149,11 +149,13 @@ jobs:
           "
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build Debug APK & Print Keystore SHA-1
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          echo "=== DEBUG KEYSTORE FINGERPRINTS ==="
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
