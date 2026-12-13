@@ -1,0 +1,16 @@
+{
+  "name": "el-d5la2",
+  "version": "1.0.0",
+  "description": "EL D5LA2 - 9 ألعاب أوفلاين وأونلاين مع مايك صوتي",
+  "private": true,
+  "scripts": {
+    "build": "echo Static www ready"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

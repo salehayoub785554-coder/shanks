@@ -1,0 +1,8 @@
+{
+  "appId": "com.eld5la2.games",
+  "appName": "EL D5LA2",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
