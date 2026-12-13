@@ -52,7 +52,7 @@ jobs:
             cp -rf android-icons/* android/app/src/main/res/ || true
           fi
 
-          # Create a deterministic FIXED debug keystore so SHA-1 NEVER changes across builds
+          # Fixed deterministic debug keystore
           mkdir -p ~/.android
           rm -f ~/.android/debug.keystore
           keytool -genkey -v -keystore ~/.android/debug.keystore \
@@ -65,20 +65,22 @@ jobs:
           const fs = require('fs');
 
           let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+          let androidClientId = '';
           const gsPath = 'android/app/google-services.json';
           if (fs.existsSync(gsPath)) {
             const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
             const clients = gs.client || [];
             for (const c of clients) {
               const webClient = (c.oauth_client || []).find(o => o.client_type === 3);
-              if (webClient && webClient.client_id) {
-                webClientId = webClient.client_id;
-              }
+              if (webClient && webClient.client_id) webClientId = webClient.client_id;
+              const andClient = (c.oauth_client || []).find(o => o.client_type === 1);
+              if (andClient && andClient.client_id) androidClientId = andClient.client_id;
             }
           }
-          console.log('FINAL WEB CLIENT ID:', webClientId);
+          console.log('FINAL WEB CLIENT ID (type 3):', webClientId);
+          console.log('FINAL ANDROID CLIENT ID (type 1):', androidClientId);
 
-          // 0. Use Google's Maven Central Mirror to bypass 429 rate limits
+          // 0. Use Google's Maven Central Mirror
           ['android/build.gradle', 'android/settings.gradle'].forEach(gFile => {
             if (fs.existsSync(gFile)) {
               let content = fs.readFileSync(gFile, 'utf8');
@@ -89,7 +91,7 @@ jobs:
             }
           });
 
-          // 1. Update capacitor.config.json
+          // 1. Update capacitor.config.json (ONLY serverClientId = Web Client ID)
           const capConfigPath = 'capacitor.config.json';
           if (fs.existsSync(capConfigPath)) {
             const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
@@ -97,7 +99,6 @@ jobs:
             capCfg.plugins.GoogleAuth = {
               scopes: ['profile', 'email'],
               serverClientId: webClientId,
-              androidClientId: webClientId,
               forceCodeForRefreshToken: true
             };
             fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
@@ -165,7 +166,7 @@ jobs:
                   }
                   return profile;
                 } catch (err) {
-                  alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
+                  alert('تفاصيل خطأ Google (Client: ' + CLIENT_ID.slice(0, 15) + '...):\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
                 }
               };
 
