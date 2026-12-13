@@ -146,6 +146,15 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          if [ ! -f "android/gradlew" ]; then
+            rm -rf android
+            npx cap add android
+            mkdir -p android/app
+            if [ -f "google-services.json" ]; then
+              cp google-services.json android/app/google-services.json || true
+            fi
+            npx cap sync android
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
