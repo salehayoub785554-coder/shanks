@@ -44,7 +44,6 @@ jobs:
 
           if [ -f "/tmp/google-services.json" ]; then
             cp /tmp/google-services.json android/app/google-services.json
-            echo "SUCCESS: Copied google-services.json to android/app/google-services.json"
           fi
 
           if [ -d "android-icons" ]; then
@@ -52,20 +51,21 @@ jobs:
             cp -rf android-icons/* android/app/src/main/res/ || true
           fi
 
-          # Fixed deterministic debug keystore
-          mkdir -p ~/.android
-          rm -f ~/.android/debug.keystore
-          keytool -genkey -v -keystore ~/.android/debug.keystore \
+          # Put the FIXED keystore inside android/app/debug.keystore and ALL default locations
+          rm -f android/app/debug.keystore ~/.android/debug.keystore ~/.config/.android/debug.keystore
+          mkdir -p ~/.android ~/.config/.android
+          keytool -genkey -v -keystore android/app/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=ELD5LA2,O=Android,C=EG" \
             -startdate "2025/01/01 00:00:00"
+          cp android/app/debug.keystore ~/.android/debug.keystore
+          cp android/app/debug.keystore ~/.config/.android/debug.keystore
 
           node << 'EOF'
           const fs = require('fs');
 
           let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
-          let androidClientId = '';
           const gsPath = 'android/app/google-services.json';
           if (fs.existsSync(gsPath)) {
             const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
@@ -73,12 +73,8 @@ jobs:
             for (const c of clients) {
               const webClient = (c.oauth_client || []).find(o => o.client_type === 3);
               if (webClient && webClient.client_id) webClientId = webClient.client_id;
-              const andClient = (c.oauth_client || []).find(o => o.client_type === 1);
-              if (andClient && andClient.client_id) androidClientId = andClient.client_id;
             }
           }
-          console.log('FINAL WEB CLIENT ID (type 3):', webClientId);
-          console.log('FINAL ANDROID CLIENT ID (type 1):', androidClientId);
 
           // 0. Use Google's Maven Central Mirror
           ['android/build.gradle', 'android/settings.gradle'].forEach(gFile => {
@@ -91,7 +87,18 @@ jobs:
             }
           });
 
-          // 1. Update capacitor.config.json (ONLY serverClientId = Web Client ID)
+          // 0.5 Force android/app/build.gradle to sign debug builds with android/app/debug.keystore
+          const appGradlePath = 'android/app/build.gradle';
+          if (fs.existsSync(appGradlePath)) {
+            let appGradle = fs.readFileSync(appGradlePath, 'utf8');
+            if (!appGradle.includes('storeFile file("debug.keystore")')) {
+              appGradle = appGradle.replace('buildTypes {',
+                'signingConfigs {\n        debug {\n            storeFile file("debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n    buildTypes {');
+              fs.writeFileSync(appGradlePath, appGradle);
+            }
+          }
+
+          // 1. Update capacitor.config.json
           const capConfigPath = 'capacitor.config.json';
           if (fs.existsSync(capConfigPath)) {
             const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
@@ -104,7 +111,7 @@ jobs:
             fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
           }
 
-          // 2. Inject Native Google Sign-In at the VERY TOP of www/index.html
+          // 2. Inject Native Google Sign-In
           const htmlPath = 'www/index.html';
           if (fs.existsSync(htmlPath)) {
             let html = fs.readFileSync(htmlPath, 'utf8');
@@ -120,9 +127,7 @@ jobs:
                   return window.Capacitor.Plugins.GoogleAuth;
                 }
                 if (typeof window.Capacitor.registerPlugin === 'function') {
-                  try {
-                    return window.Capacitor.registerPlugin('GoogleAuth');
-                  } catch (e) {}
+                  try { return window.Capacitor.registerPlugin('GoogleAuth'); } catch (e) {}
                 }
                 return null;
               }
@@ -132,11 +137,7 @@ jobs:
                 const plugin = getGoogleAuthPlugin();
                 if (plugin && typeof plugin.initialize === 'function') {
                   try {
-                    plugin.initialize({
-                      clientId: CLIENT_ID,
-                      scopes: ['profile', 'email'],
-                      grantOfflineAccess: true
-                    });
+                    plugin.initialize({ clientId: CLIENT_ID, scopes: ['profile', 'email'], grantOfflineAccess: true });
                     gAuthInitialized = true;
                   } catch (e) {}
                 }
@@ -166,7 +167,7 @@ jobs:
                   }
                   return profile;
                 } catch (err) {
-                  alert('تفاصيل خطأ Google (Client: ' + CLIENT_ID.slice(0, 15) + '...):\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
+                  alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
                 }
               };
 
@@ -238,13 +239,13 @@ jobs:
           EOF
           npx cap sync android
 
-      - name: Build Debug APK & Print Fixed SHA-1
+      - name: Build Debug APK & Verify APK Signature SHA-1
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-          echo "=== FIXED SHA-1 FINGERPRINT ==="
-          keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep "SHA1:"
+          echo "=== ACTUAL APK CERTIFICATE SHA-1 ==="
+          keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep "SHA1:"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
