@@ -32,65 +32,67 @@ jobs:
           node -e "
             const fs = require('fs');
             const htmlPath = 'www/index.html';
-            let html = fs.readFileSync(htmlPath, 'utf8');
-            const bridgeScript = \`
-            <script>
-            (function() {
-              const CLIENT_ID = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
-              function initGAuth() {
-                if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+            if (fs.existsSync(htmlPath)) {
+              let html = fs.readFileSync(htmlPath, 'utf8');
+              const bridgeScript = \`
+              <script>
+              (function() {
+                const CLIENT_ID = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+                function initGAuth() {
+                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                    try {
+                      window.Capacitor.Plugins.GoogleAuth.initialize({
+                        clientId: CLIENT_ID,
+                        scopes: ['profile', 'email'],
+                        grantOfflineAccess: true
+                      });
+                    } catch (e) {}
+                  }
+                }
+                document.addEventListener('deviceready', initGAuth);
+                window.addEventListener('load', initGAuth);
+
+                window.nativeGoogleLogin = async function() {
                   try {
-                    window.Capacitor.Plugins.GoogleAuth.initialize({
-                      clientId: CLIENT_ID,
-                      scopes: ['profile', 'email'],
-                      grantOfflineAccess: true
-                    });
-                  } catch (e) {}
-                }
-              }
-              document.addEventListener('deviceready', initGAuth);
-              window.addEventListener('load', initGAuth);
-
-              window.nativeGoogleLogin = async function() {
-                try {
-                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
-                    const googleUser = await window.Capacitor.Plugins.GoogleAuth.signIn();
-                    const profile = {
-                      uid: googleUser.id || ('g_' + Date.now()),
-                      name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
-                      email: googleUser.email,
-                      photo: googleUser.imageUrl || ''
-                    };
-                    localStorage.setItem('eld5la2_user', JSON.stringify(profile));
-                    localStorage.setItem('playerName', profile.name);
-                    if (typeof window.onGoogleAuthSuccess === 'function') {
-                      window.onGoogleAuthSuccess(profile);
-                    } else {
-                      location.reload();
+                    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                      const googleUser = await window.Capacitor.Plugins.GoogleAuth.signIn();
+                      const profile = {
+                        uid: googleUser.id || ('g_' + Date.now()),
+                        name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
+                        email: googleUser.email,
+                        photo: googleUser.imageUrl || ''
+                      };
+                      localStorage.setItem('eld5la2_user', JSON.stringify(profile));
+                      localStorage.setItem('playerName', profile.name);
+                      if (typeof window.onGoogleAuthSuccess === 'function') {
+                        window.onGoogleAuthSuccess(profile);
+                      } else {
+                        location.reload();
+                      }
+                      return profile;
                     }
-                    return profile;
+                  } catch (err) {
+                    alert('خطأ في تسجيل Google: ' + (err.message || JSON.stringify(err)));
                   }
-                } catch (err) {
-                  alert('خطأ في تسجيل Google: ' + (err.message || JSON.stringify(err)));
-                }
-              };
+                };
 
-              document.addEventListener('click', function(e) {
-                const btn = e.target.closest('button, [role=\"button\"], .google-btn, #googleLoginBtn');
-                if (btn && /gmail|google|جوجل|جي ميل/i.test(btn.innerText || btn.id || btn.className || '')) {
-                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    window.nativeGoogleLogin();
+                document.addEventListener('click', function(e) {
+                  const btn = e.target.closest('button, [role=\"button\"], .google-btn, #googleLoginBtn');
+                  if (btn && /gmail|google|جوجل|جي ميل/i.test(btn.innerText || btn.id || btn.className || '')) {
+                    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                      e.preventDefault();
+                      e.stopImmediatePropagation();
+                      window.nativeGoogleLogin();
+                    }
                   }
-                }
-              }, true);
-            })();
-            </script>
-            \`;
-            if (!html.includes('nativeGoogleLogin')) {
-              html = html.replace('</body>', bridgeScript + '\n</body>');
-              fs.writeFileSync(htmlPath, html);
+                }, true);
+              })();
+              </script>
+              \`;
+              if (!html.includes('nativeGoogleLogin')) {
+                html = html.replace('</body>', bridgeScript + '\n</body>');
+                fs.writeFileSync(htmlPath, html);
+              }
             }
           "
 
@@ -99,19 +101,25 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          mkdir -p android/app/src/main/res
           if [ -d "android-icons" ]; then
             rm -rf android/app/src/main/res/mipmap-anydpi-v26
-            cp -r android-icons/* android/app/src/main/res/
+            cp -rf android-icons/* android/app/src/main/res/ || true
+          fi
+          if [ -f "android/app/google-services.json" ]; then
+            echo "google-services.json found in android/app/"
           fi
           node -e "
             const fs = require('fs');
             const manifestPath = 'android/app/src/main/AndroidManifest.xml';
-            let manifest = fs.readFileSync(manifestPath, 'utf8');
-            ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.VIBRATE', 'android.permission.INTERNET'].forEach(perm => {
-              const tag = '<uses-permission android:name=\"' + perm + '\" />';
-              if (!manifest.includes(perm)) manifest = manifest.replace('<application', '    ' + tag + '\n    <application');
-            });
-            fs.writeFileSync(manifestPath, manifest);
+            if (fs.existsSync(manifestPath)) {
+              let manifest = fs.readFileSync(manifestPath, 'utf8');
+              ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.VIBRATE', 'android.permission.INTERNET'].forEach(perm => {
+                const tag = '<uses-permission android:name=\"' + perm + '\" />';
+                if (!manifest.includes(perm)) manifest = manifest.replace('<application', '    ' + tag + '\n    <application');
+              });
+              fs.writeFileSync(manifestPath, manifest);
+            }
 
             const stringsPath = 'android/app/src/main/res/values/strings.xml';
             if (fs.existsSync(stringsPath)) {
