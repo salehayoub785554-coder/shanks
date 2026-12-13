@@ -83,7 +83,7 @@ jobs:
               fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
             }
 
-            // 2. Inject Native Google Sign-In into www/index.html
+            // 2. Inject Native Google Sign-In at the VERY TOP of www/index.html
             const htmlPath = 'www/index.html';
             if (fs.existsSync(htmlPath)) {
               let html = fs.readFileSync(htmlPath, 'utf8');
@@ -106,6 +106,7 @@ jobs:
                   }
                 }
                 document.addEventListener('deviceready', initGAuth);
+                window.addEventListener('DOMContentLoaded', initGAuth);
                 window.addEventListener('load', initGAuth);
 
                 window.nativeGoogleLogin = async function() {
@@ -133,9 +134,10 @@ jobs:
                   }
                 };
 
+                // Intercept ANY click on Gmail/Google button BEFORE game inline scripts run
                 document.addEventListener('click', function(e) {
-                  const btn = e.target.closest('button, [role=\"button\"], .google-btn, #googleLoginBtn');
-                  if (btn && /gmail|google|جوجل|جي ميل/i.test(btn.innerText || btn.id || btn.className || '')) {
+                  const btn = e.target.closest('button, [role=\"button\"], a, div');
+                  if (btn && btn.innerText && btn.innerText.length < 60 && /gmail|google|جوجل|جي ميل/i.test(btn.innerText)) {
                     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
                       e.preventDefault();
                       e.stopImmediatePropagation();
@@ -143,12 +145,27 @@ jobs:
                     }
                   }
                 }, true);
+
+                // Fallback: if inline onclick calls prompt() for Gmail, trigger native login instead
+                const origPrompt = window.prompt;
+                window.prompt = function(msg, def) {
+                  if (msg && /gmail|google|بريدك/i.test(msg) && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                    window.nativeGoogleLogin();
+                    return null;
+                  }
+                  return origPrompt.apply(this, arguments);
+                };
               })();
               </script>
               \`;
               if (!html.includes('nativeGoogleLogin')) {
-                html = html.replace('</body>', bridgeScript + '\n</body>');
+                if (/<head[^>]*>/i.test(html)) {
+                  html = html.replace(/<head[^>]*>/i, match => match + '\n' + bridgeScript);
+                } else {
+                  html = bridgeScript + '\n' + html;
+                }
                 fs.writeFileSync(htmlPath, html);
+                console.log('SUCCESS: Injected nativeGoogleLogin at top of www/index.html');
               }
             }
 
