@@ -29,6 +29,15 @@ jobs:
 
       - name: Configure Google Auth & Android Platform
         run: |
+          # حفظ أي نسخة موجودة من google-services.json قبل إعادة إنشاء مجلد android
+          if [ -f "google-services.json" ]; then
+            cp google-services.json /tmp/google-services.json
+          elif [ -f "android/app/google-services.json" ]; then
+            cp android/app/google-services.json /tmp/google-services.json
+          elif [ -f "android/app/google-servicea.json" ]; then
+            cp android/app/google-servicea.json /tmp/google-services.json
+          fi
+
           if [ ! -f "android/gradlew" ]; then
             rm -rf android
             npx cap add android
@@ -36,8 +45,10 @@ jobs:
 
           mkdir -p android/app/src/main/res
 
-          if [ -f "android/app/google-servicea.json" ] && [ ! -f "android/app/google-services.json" ]; then
-            mv android/app/google-servicea.json android/app/google-services.json
+          # استعادة google-services.json إلى مساره الصحيح داخل android/app
+          if [ -f "/tmp/google-services.json" ]; then
+            cp /tmp/google-services.json android/app/google-services.json
+            echo "SUCCESS: Copied google-services.json to android/app/google-services.json"
           fi
 
           if [ -d "android-icons" ]; then
