@@ -27,6 +27,73 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Inject Native Google Sign-In into www/index.html
+        run: |
+          node -e "
+            const fs = require('fs');
+            const htmlPath = 'www/index.html';
+            let html = fs.readFileSync(htmlPath, 'utf8');
+            const bridgeScript = \`
+            <script>
+            (function() {
+              const CLIENT_ID = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+              function initGAuth() {
+                if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                  try {
+                    window.Capacitor.Plugins.GoogleAuth.initialize({
+                      clientId: CLIENT_ID,
+                      scopes: ['profile', 'email'],
+                      grantOfflineAccess: true
+                    });
+                  } catch (e) {}
+                }
+              }
+              document.addEventListener('deviceready', initGAuth);
+              window.addEventListener('load', initGAuth);
+
+              window.nativeGoogleLogin = async function() {
+                try {
+                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                    const googleUser = await window.Capacitor.Plugins.GoogleAuth.signIn();
+                    const profile = {
+                      uid: googleUser.id || ('g_' + Date.now()),
+                      name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
+                      email: googleUser.email,
+                      photo: googleUser.imageUrl || ''
+                    };
+                    localStorage.setItem('eld5la2_user', JSON.stringify(profile));
+                    localStorage.setItem('playerName', profile.name);
+                    if (typeof window.onGoogleAuthSuccess === 'function') {
+                      window.onGoogleAuthSuccess(profile);
+                    } else {
+                      location.reload();
+                    }
+                    return profile;
+                  }
+                } catch (err) {
+                  alert('خطأ في تسجيل Google: ' + (err.message || JSON.stringify(err)));
+                }
+              };
+
+              document.addEventListener('click', function(e) {
+                const btn = e.target.closest('button, [role=\"button\"], .google-btn, #googleLoginBtn');
+                if (btn && /gmail|google|جوجل|جي ميل/i.test(btn.innerText || btn.id || btn.className || '')) {
+                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    window.nativeGoogleLogin();
+                  }
+                }
+              }, true);
+            })();
+            </script>
+            \`;
+            if (!html.includes('nativeGoogleLogin')) {
+              html = html.replace('</body>', bridgeScript + '\n</body>');
+              fs.writeFileSync(htmlPath, html);
+            }
+          "
+
       - name: Add Android platform & configure Google Auth + Permissions
         run: |
           if [ ! -d "android" ]; then
