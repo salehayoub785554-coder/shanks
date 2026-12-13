@@ -27,17 +27,69 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Inject Native Google Sign-In into www/index.html
+      - name: Configure Google Auth & Android Platform
         run: |
+          if [ ! -f "android/gradlew" ]; then
+            rm -rf android
+            npx cap add android
+          fi
+
+          mkdir -p android/app/src/main/res
+
+          if [ -f "android/app/google-servicea.json" ] && [ ! -f "android/app/google-services.json" ]; then
+            mv android/app/google-servicea.json android/app/google-services.json
+          fi
+
+          if [ -d "android-icons" ]; then
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            cp -rf android-icons/* android/app/src/main/res/ || true
+          fi
+
           node -e "
             const fs = require('fs');
+
+            // 1. Extract Web Client ID (client_type === 3) from google-services.json
+            let webClientId = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+            const gsPath = 'android/app/google-services.json';
+            if (fs.existsSync(gsPath)) {
+              const gs = JSON.parse(fs.readFileSync(gsPath, 'utf8'));
+              console.log('Firebase Project ID:', gs.project_info && gs.project_info.project_id);
+              const clients = gs.client || [];
+              for (const c of clients) {
+                console.log('Package in google-services.json:', c.client_info?.android_client_info?.package_name);
+                const oauthList = c.oauth_client || [];
+                console.log('OAuth clients found:', JSON.stringify(oauthList));
+                const webClient = oauthList.find(o => o.client_type === 3);
+                if (webClient && webClient.client_id) {
+                  webClientId = webClient.client_id;
+                  console.log('USING EXTRACTED WEB CLIENT ID:', webClientId);
+                }
+              }
+            } else {
+              console.error('WARNING: android/app/google-services.json NOT FOUND!');
+            }
+
+            // 2. Update capacitor.config.json with GoogleAuth plugin config
+            const capConfigPath = 'capacitor.config.json';
+            if (fs.existsSync(capConfigPath)) {
+              const capCfg = JSON.parse(fs.readFileSync(capConfigPath, 'utf8'));
+              capCfg.plugins = capCfg.plugins || {};
+              capCfg.plugins.GoogleAuth = {
+                scopes: ['profile', 'email'],
+                serverClientId: webClientId,
+                forceCodeForRefreshToken: true
+              };
+              fs.writeFileSync(capConfigPath, JSON.stringify(capCfg, null, 2));
+            }
+
+            // 3. Inject Native Google Sign-In into www/index.html using extracted webClientId
             const htmlPath = 'www/index.html';
             if (fs.existsSync(htmlPath)) {
               let html = fs.readFileSync(htmlPath, 'utf8');
               const bridgeScript = \`
               <script>
               (function() {
-                const CLIENT_ID = '797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com';
+                const CLIENT_ID = '\${webClientId}';
                 function initGAuth() {
                   if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
                     try {
@@ -55,6 +107,7 @@ jobs:
                 window.nativeGoogleLogin = async function() {
                   try {
                     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                      initGAuth();
                       const googleUser = await window.Capacitor.Plugins.GoogleAuth.signIn();
                       const profile = {
                         uid: googleUser.id || ('g_' + Date.now()),
@@ -94,28 +147,8 @@ jobs:
                 fs.writeFileSync(htmlPath, html);
               }
             }
-          "
 
-      - name: Prepare Android platform, icons & Google Auth
-        run: |
-          if [ ! -f "android/gradlew" ]; then
-            rm -rf android
-            npx cap add android
-          fi
-
-          mkdir -p android/app/src/main/res
-
-          if [ -f "android/app/google-servicea.json" ] && [ ! -f "android/app/google-services.json" ]; then
-            mv android/app/google-servicea.json android/app/google-services.json
-          fi
-
-          if [ -d "android-icons" ]; then
-            rm -rf android/app/src/main/res/mipmap-anydpi-v26
-            cp -rf android-icons/* android/app/src/main/res/ || true
-          fi
-
-          node -e "
-            const fs = require('fs');
+            // 4. Update AndroidManifest.xml
             const manifestPath = 'android/app/src/main/AndroidManifest.xml';
             if (fs.existsSync(manifestPath)) {
               let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -126,15 +159,16 @@ jobs:
               fs.writeFileSync(manifestPath, manifest);
             }
 
+            // 5. Update strings.xml with server_client_id
             const stringsPath = 'android/app/src/main/res/values/strings.xml';
             if (fs.existsSync(stringsPath)) {
               let strings = fs.readFileSync(stringsPath, 'utf8');
-              if (!strings.includes('server_client_id')) {
-                strings = strings.replace('</resources>', '    <string name=\"server_client_id\">797630762627-o0fv9gljer14d6t5utc7hnvdbva2dhff.apps.googleusercontent.com</string>\n</resources>');
-                fs.writeFileSync(stringsPath, strings);
-              }
+              strings = strings.replace(/<string name=\"server_client_id\">.*?<\/string>\n?/g, '');
+              strings = strings.replace('</resources>', '    <string name=\"server_client_id\">' + webClientId + '</string>\n</resources>');
+              fs.writeFileSync(stringsPath, strings);
             }
 
+            // 6. Register GoogleAuth in MainActivity.java
             const mainActPath = 'android/app/src/main/java/com/eld5la2/games/MainActivity.java';
             if (fs.existsSync(mainActPath)) {
               let java = fs.readFileSync(mainActPath, 'utf8');
