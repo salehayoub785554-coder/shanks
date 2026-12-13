@@ -92,11 +92,26 @@ jobs:
               (function() {
                 const CLIENT_ID = '\${webClientId}';
                 let gAuthInitialized = false;
+
+                function getGoogleAuthPlugin() {
+                  if (!window.Capacitor) return null;
+                  if (window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                    return window.Capacitor.Plugins.GoogleAuth;
+                  }
+                  if (typeof window.Capacitor.registerPlugin === 'function') {
+                    try {
+                      return window.Capacitor.registerPlugin('GoogleAuth');
+                    } catch (e) {}
+                  }
+                  return null;
+                }
+
                 function initGAuth() {
                   if (gAuthInitialized) return;
-                  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                  const plugin = getGoogleAuthPlugin();
+                  if (plugin && typeof plugin.initialize === 'function') {
                     try {
-                      window.Capacitor.Plugins.GoogleAuth.initialize({
+                      plugin.initialize({
                         clientId: CLIENT_ID,
                         scopes: ['profile', 'email'],
                         grantOfflineAccess: true
@@ -111,45 +126,48 @@ jobs:
 
                 window.nativeGoogleLogin = async function() {
                   try {
-                    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
-                      initGAuth();
-                      const googleUser = await window.Capacitor.Plugins.GoogleAuth.signIn();
-                      const profile = {
-                        uid: googleUser.id || ('g_' + Date.now()),
-                        name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
-                        email: googleUser.email,
-                        photo: googleUser.imageUrl || ''
-                      };
-                      localStorage.setItem('eld5la2_user', JSON.stringify(profile));
-                      localStorage.setItem('playerName', profile.name);
-                      if (typeof window.onGoogleAuthSuccess === 'function') {
-                        window.onGoogleAuthSuccess(profile);
-                      } else {
-                        location.reload();
-                      }
-                      return profile;
+                    const plugin = getGoogleAuthPlugin();
+                    if (!plugin) {
+                      alert('Capacitor status: ' + JSON.stringify({
+                        hasCap: !!window.Capacitor,
+                        platform: window.Capacitor ? window.Capacitor.getPlatform() : 'none',
+                        plugins: window.Capacitor && window.Capacitor.Plugins ? Object.keys(window.Capacitor.Plugins) : []
+                      }));
+                      return;
                     }
+                    initGAuth();
+                    const googleUser = await plugin.signIn();
+                    const profile = {
+                      uid: googleUser.id || ('g_' + Date.now()),
+                      name: googleUser.name || googleUser.givenName || 'لاعب EL D5LA2',
+                      email: googleUser.email,
+                      photo: googleUser.imageUrl || ''
+                    };
+                    localStorage.setItem('eld5la2_user', JSON.stringify(profile));
+                    localStorage.setItem('playerName', profile.name);
+                    if (typeof window.onGoogleAuthSuccess === 'function') {
+                      window.onGoogleAuthSuccess(profile);
+                    } else {
+                      location.reload();
+                    }
+                    return profile;
                   } catch (err) {
                     alert('تفاصيل خطأ Google:\\n' + JSON.stringify(err, Object.getOwnPropertyNames(err)));
                   }
                 };
 
-                // Intercept ANY click on Gmail/Google button BEFORE game inline scripts run
                 document.addEventListener('click', function(e) {
-                  const btn = e.target.closest('button, [role=\"button\"], a, div');
+                  const btn = e.target.closest('button, [role="button"], a, div');
                   if (btn && btn.innerText && btn.innerText.length < 60 && /gmail|google|جوجل|جي ميل/i.test(btn.innerText)) {
-                    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
-                      e.preventDefault();
-                      e.stopImmediatePropagation();
-                      window.nativeGoogleLogin();
-                    }
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    window.nativeGoogleLogin();
                   }
                 }, true);
 
-                // Fallback: if inline onclick calls prompt() for Gmail, trigger native login instead
                 const origPrompt = window.prompt;
                 window.prompt = function(msg, def) {
-                  if (msg && /gmail|google|بريدك/i.test(msg) && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+                  if (msg && /gmail|google|بريدك/i.test(msg)) {
                     window.nativeGoogleLogin();
                     return null;
                   }
@@ -193,30 +211,4 @@ jobs:
             }
 
             // 5. Register GoogleAuth in MainActivity.java
-            const mainActPath = 'android/app/src/main/java/com/eld5la2/games/MainActivity.java';
-            if (fs.existsSync(mainActPath)) {
-              let java = fs.readFileSync(mainActPath, 'utf8');
-              if (!java.includes('GoogleAuth')) {
-                java = java.replace('import com.getcapacitor.BridgeActivity;',
-                  'import android.os.Bundle;\nimport android.Manifest;\nimport android.content.pm.PackageManager;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\nimport com.getcapacitor.BridgeActivity;\nimport com.codetrixstudio.capacitor.GoogleAuth.GoogleAuth;');
-                java = java.replace('public class MainActivity extends BridgeActivity {',
-                  'public class MainActivity extends BridgeActivity {\n  @Override\n  public void onCreate(Bundle savedInstanceState) {\n    registerPlugin(GoogleAuth.class);\n    super.onCreate(savedInstanceState);\n  }\n  @Override\n  public void onStart() {\n    super.onStart();\n    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);\n    }\n  }');
-                fs.writeFileSync(mainActPath, java);
-              }
-            }
-          "
-          npx cap sync android
-
-      - name: Build Debug APK & Print Keystore SHA-1
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-          echo "=== DEBUG KEYSTORE FINGERPRINTS ==="
-          ./gradlew signingReport | grep -A 5 -E "Variant: debug|Config: debug" || true
-
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: el-d5la2-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+            const mainActPath = 'android/app/src/main/java/com/eld5la2/games/
