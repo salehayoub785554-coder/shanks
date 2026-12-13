@@ -1,14 +1,15 @@
 {
   "name": "el-d5la2",
   "version": "1.0.0",
-  "description": "EL D5LA2 - 9 ألعاب أوفلاين وأونلاين مع مايك صوتي",
-  "private": true,
+  "description": "EL D5LA2 Multiplayer Gaming Hub",
+  "main": "www/index.html",
   "scripts": {
-    "build": "echo Static www ready"
+    "build": "echo 'Static build ready'"
   },
   "dependencies": {
     "@capacitor/android": "^6.1.2",
-    "@capacitor/core": "^6.1.2"
+    "@capacitor/core": "^6.1.2",
+    "@codetrix-studio/capacitor-google-auth": "^3.4.0-rc.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.1.2"
