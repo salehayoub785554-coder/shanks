@@ -35,7 +35,6 @@ jobs:
           if [ -f "ai-games-engine.js" ]; then
             cp ai-games-engine.js www/ai-games-engine.js
           fi
-          # نسخ أي أصول أو مجلدات صور لو موجودة
           for d in assets images img icons sounds; do
             if [ -d "$d" ]; then cp -r "$d" www/; fi
           done
@@ -68,7 +67,7 @@ jobs:
           }
           EOF
 
-      - name: Inject AI Engine & Native Google Login into www/index.html
+      - name: Inject AI Engine, Google Login & Friends/Invites Fix into www/index.html
         run: |
           node -e '
             const fs = require("fs");
@@ -76,6 +75,7 @@ jobs:
             const injection = `
           <script src="ai-games-engine.js"></script>
           <script>
+            // 1. تسجيل الدخول الأصلي بجوجل (Android Native)
             window.nativeGoogleLogin = async function() {
               try {
                 if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
@@ -101,9 +101,60 @@ jobs:
                 throw err;
               }
             };
+
+            // 2. البحث عن صديق بالـ ID أو الاسم
+            window.searchFriendFixed = async function (query) {
+              const q = (query || "").trim();
+              if (!q) return [];
+              const snap = await firebase.database().ref("users").once("value");
+              const users = snap.val() || {};
+              const results = [];
+              for (const [uid, u] of Object.entries(users)) {
+                if (!u || uid === firebase.auth().currentUser?.uid) continue;
+                const shortId = String(u.shortId || u.id || "").trim();
+                const name = String(u.name || u.displayName || "").toLowerCase();
+                if (uid === q || shortId === q || name.includes(q.toLowerCase())) {
+                  results.push({ uid, ...u });
+                }
+              }
+              return results;
+            };
+
+            // 3. إرسال دعوة مباشرة لغرفة
+            window.sendRoomInviteFixed = async function (friendUid, roomId, gameName) {
+              const me = firebase.auth().currentUser;
+              if (!me || !friendUid || !roomId) return false;
+              const inviteRef = firebase.database().ref("invites/" + friendUid).push();
+              await inviteRef.set({
+                fromUid: me.uid,
+                fromName: me.displayName || "صديقك",
+                roomId: String(roomId),
+                gameName: String(gameName || "لعبة"),
+                timestamp: Date.now()
+              });
+              return true;
+            };
+
+            // 4. الاستماع للدعوات الواردة لحظياً
+            window.listenToInvitesFixed = function (onInviteReceived) {
+              if (!window.firebase || !firebase.auth) return;
+              firebase.auth().onAuthStateChanged((user) => {
+                if (!user) return;
+                const ref = firebase.database().ref("invites/" + user.uid);
+                ref.limitToLast(1).on("child_added", (snap) => {
+                  const inv = snap.val();
+                  if (!inv) return;
+                  if (Date.now() - (inv.timestamp || 0) > 120000) return;
+                  if (typeof onInviteReceived === "function") {
+                    onInviteReceived(inv, snap.key);
+                  }
+                  snap.ref.remove().catch(() => {});
+                });
+              });
+            };
           </script>
           `;
-            if (!html.includes("ai-games-engine.js")) {
+            if (!html.includes("window.searchFriendFixed")) {
               html = html.replace("</body>", injection + "\n</body>");
               fs.writeFileSync("www/index.html", html, "utf8");
             }
@@ -130,7 +181,6 @@ jobs:
 
       - name: Update AndroidManifest.xml permissions
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
           node -e '
             const fs = require("fs");
             const p = "android/app/src/main/AndroidManifest.xml";
