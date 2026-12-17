@@ -1,198 +1,146 @@
-/**
- * EL D5LA2 - AI Games Engine (Gemini API + Offline Fallback)
- * 1) حكم ذكي للعبة أوتوبيس كومبليت (يتحقق من المعنى الفعلي وليس الحرف فقط)
- * 2) مولّد أسئلة وتحديات لا نهائي باللهجة المصرية (تحدي أو صراحة / حرب المعرفة / إجابة الجمهور)
- */
-(function () {
-  const DEFAULT_MODEL = 'gemini-2.0-flash';
+(function (window) {
+  const FIREBASE_KEY_URL = 'https://el-d5la2-default-rtdb.firebaseio.com/app_config/gemini_api_key.json';
+  const STORAGE_KEY = 'eld5la2_gemini_api_key';
+  const MODEL_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 
-  function getApiKey() {
-    return (
-      window.GEMINI_API_KEY ||
-      localStorage.getItem('eld5la2_gemini_key') ||
-      ''
-    ).trim();
-  }
+  let cachedApiKey = localStorage.getItem(STORAGE_KEY) || '';
+  let keyLoadPromise = null;
 
-  function normalizeArabic(str) {
-    if (!str) return '';
-    return str
-      .toString()
-      .trim()
-      .replace(/[أإآ]/g, 'ا')
-      .replace(/ة/g, 'ه')
-      .replace(/ى/g, 'ي')
-      .replace(/[\u064B-\u065F]/g, '');
-  }
+  async function loadApiKeyFromFirebase() {
+    if (cachedApiKey) return cachedApiKey;
+    if (keyLoadPromise) return keyLoadPromise;
 
-  async function callGemini(promptText) {
-    const apiKey = getApiKey();
-    if (!apiKey) {
-      throw new Error('NO_API_KEY');
-    }
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: promptText }] }],
-        generationConfig: {
-          temperature: 0.7,
-          responseMimeType: 'application/json'
+    keyLoadPromise = (async () => {
+      try {
+        const res = await fetch(FIREBASE_KEY_URL);
+        if (!res.ok) return '';
+        const key = await res.json();
+        if (typeof key === 'string' && key.trim().length > 10) {
+          cachedApiKey = key.trim();
+          localStorage.setItem(STORAGE_KEY, cachedApiKey);
+          return cachedApiKey;
         }
-      })
-    });
-    if (!res.ok) {
-      throw new Error(`GEMINI_HTTP_${res.status}`);
-    }
-    const data = await res.json();
-    const rawText =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    return JSON.parse(rawText);
+      } catch (e) {
+        console.warn('AIGamesEngine: Could not fetch key from Firebase', e);
+      }
+      return '';
+    })();
+
+    return keyLoadPromise;
   }
 
-  // بنك احتياطي محلي سريع لو النت فصل أو مفيش مفتاح API
-  const FALLBACK_DATA = {
+  async function callGemini(prompt) {
+    const apiKey = await loadApiKeyFromFirebase();
+    if (!apiKey) return null;
+
+    try {
+      const res = await fetch(`${MODEL_URL}?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.7 }
+        })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+    } catch (e) {
+      console.warn('AIGamesEngine: Gemini request failed', e);
+      return null;
+    }
+  }
+
+  const FALLBACK_QUESTIONS = {
     truth: [
-      'إيه أكتر موقف محرج حصلّك قدام ناس ومقدرتش تنساه؟',
-      'مين أكتر شخص بتحكي له أسرارك من غير ما تخاف؟',
-      'إيه الكذبة اللي كدبتها ومحدش اكتشفها لحد دلوقتي؟',
-      'لو معاك 24 ساعة تعيشهم في أي بلد في العالم، هتختار فين وليه؟',
-      'إيه أكتر صفة فيك نفسك تغيّرها فوراً؟',
-      'آخر مرة عيّطت فيها كانت إمتى وبسبب إيه؟',
-      'إيه القرار اللي ندمت عليه فعلاً في حياتك؟',
-      'لو هتبدّل حياتك مع حد من اللي في الروم يوم واحد، هتختار مين؟'
+      'إيه أكتر موقف محرج حصلك قدام ناس كتير؟',
+      'لو معاك مليون جنيه دلوقتي هتصرفهم في إيه أول حاجة؟',
+      'إيه السر اللي مخبيه عن صحابك؟'
     ],
     dare: [
-      'غني مقطع من أغنية شعبية بصوت عالي في المايك لمدة 15 ثانية!',
-      'كلّم أول شخص في قائمة المكالمات عندك وقوله "أنا جعان أوي" واقفل.',
-      'اقرأ آخر رسالة واتساب وصلتلك بصوت درامي كأنك في فيلم!',
-      'اتكلم باللغة العربية الفصحى بس لمدة دقيقتين كاملين.',
-      'قول 3 مميزات و3 عيوب في نفسك من غير ما تضحك.',
-      'قلّد صوت شخصية كرتونية أو مذيع مشهور لمدة 20 ثانية.'
+      'اعمل صوت ديك لمدة 10 ثواني!',
+      'قول جملة صعبة بسرعة 5 مرات من غير ما تتلغبط!',
+      'ابعت إيموجي قلب لآخر شخص كلمته على الواتساب.'
     ],
-    // قاموس احتياطي للحروف الصعبة (زي الذال، الظاء، الضاد، الغين)
-    busOffline: {
-      ذ: {
-        ولد: ['ذكي', 'ذياب', 'ذكوان'],
-        بنت: ['ذكرى', 'ذهبية', 'ذكية'],
-        حيوان: ['ذئب', 'ذبابة'],
-        نبات: ['ذرة'],
-        جماد: ['ذهب', 'ذراع'],
-        بلاد: ['ذمار'],
-        اكلة: ['ذرة مشوية', 'ذرة']
-      },
-      ظ: {
-        ولد: ['ظافر', 'ظريف'],
-        بنت: ['ظريفة', 'ظلال'],
-        حيوان: ['ظبي'],
-        نبات: ['ظيان'],
-        جماد: ['ظرف', 'ظفر'],
-        بلاد: ['ظفار'],
-        اكلة: ['ظفرة']
-      },
-      ض: {
-        ولد: ['ضياء', 'ضاحي'],
-        بنت: ['ضحى', 'ضياء'],
-        حيوان: ['ضفدع', 'ضبع'],
-        نبات: ['ضريع'],
-        جماد: ['ضوء', 'ضرس'],
-        بلاد: ['ضبا'],
-        اكلة: ['ضاني']
-      }
-    }
+    trivia: [
+      { q: 'ما هي عاصمة مصر؟', options: ['الإسكندرية', 'القاهرة', 'الجيزة', 'أسوان'], answer: 'القاهرة' },
+      { q: 'كم عدد لاعبي فريق كرة القدم في الملعب؟', options: ['9', '10', '11', '12'], answer: '11' },
+      { q: 'ما هو أسرع حيوان بري؟', options: ['الأسد', 'الفهد', 'النمر', 'الحصان'], answer: 'الفهد' }
+    ]
   };
 
-  window.AIGamesEngine = {
+  const AIGamesEngine = {
     setApiKey(key) {
-      localStorage.setItem('eld5la2_gemini_key', (key || '').trim());
+      cachedApiKey = (key || '').trim();
+      if (cachedApiKey) {
+        localStorage.setItem(STORAGE_KEY, cachedApiKey);
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
     },
 
-    /**
-     * حكم ذكي للعبة أوتوبيس كومبليت
-     * @param {string} letter - الحرف المطلوب (مثال: "ذ")
-     * @param {Object} answers - مثال: { ولد: "ذكي", بنت: "ذئب", حيوان: "ذئب", نبات: "ذرة" }
-     * @returns {Promise<{total: number, details: Object}>}
-     */
+    getApiKey: loadApiKeyFromFirebase,
+
     async judgeBusComplete(letter, answers) {
-      const target = normalizeArabic(letter)[0] || '';
-      try {
-        const prompt = `أنت حكم صارم ودقيق للعبة "أوتوبيس كومبليت" باللهجة المصرية.
+      const prompt = `أنت حكم لعبة "أوتوبيس كومبليت" باللغة العربية.
 الحرف المطلوب: "${letter}"
 إجابات اللاعب: ${JSON.stringify(answers)}
 
-القواعد:
-1. الكلمة لازم تبدأ فعلاً بحرف "${letter}" (بعد إزالة ال التعريف لو موجودة).
-2. الأهم: الكلمة لازم تكون **صحيحة فعلاً في الخانة بتاعتها** (مثلاً لو كتب "ذئب" في خانة "ولد" تتحسب false و 0 درجة، ولو كتب "ذرة" في خانة "جماد" تتحسب false).
-3. الدرجة: 10 للإجابة الصحيحة، 0 للخطأ أو الفاضي.
-
-رد بـ JSON فقط بهذا الشكل:
+تحقق من كل فئة هل الإجابة صحيحة وتبدأ بالحرف المطلوب (مع مراعاة الهمزات مثل أ/إ/آ/ا والتاء المربوطة/الهاء).
+أرجع JSON فقط بهذا الشكل بدون أي نص إضافي:
 {
-  "details": {
-    "اسم_الخانة": { "valid": true, "score": 10, "reason": "سبب قصير جداً" }
-  },
-  "total": 0
+  "results": { "اسم_الفئة": { "valid": true, "score": 10, "reason": "سبب قصير" } },
+  "totalScore": 0
 }`;
-        const result = await callGemini(prompt);
-        if (result && result.details) return result;
-      } catch (e) {
-        // Fallback ذكي بدون نت أو مفتاح
+
+      const raw = await callGemini(prompt);
+      if (raw) {
+        try {
+          const clean = raw.replace(/```json|```/g, '').trim();
+          return JSON.parse(clean);
+        } catch (e) {}
       }
 
-      const details = {};
-      let total = 0;
-      const dict = FALLBACK_DATA.busOffline[letter] || {};
-      for (const [category, rawVal] of Object.entries(answers || {})) {
-        const val = (rawVal || '').toString().trim();
-        const normVal = normalizeArabic(val);
-        if (!val || normVal[0] !== target) {
-          details[category] = { valid: false, score: 0, reason: 'لا تبدأ بالحرف المطلوب' };
-          continue;
-        }
-        const catList = dict[category];
-        if (catList) {
-          const isMatch = catList.some((w) => normalizeArabic(w) === normVal);
-          details[category] = {
-            valid: isMatch,
-            score: isMatch ? 10 : 0,
-            reason: isMatch ? 'إجابة صحيحة' : `ليست ${category} صحيحة`
-          };
-        } else {
-          details[category] = { valid: val.length >= 2, score: val.length >= 2 ? 10 : 0, reason: 'مقبولة مؤقتاً' };
-        }
-        total += details[category].score;
+      // Fallback local check
+      const results = {};
+      let totalScore = 0;
+      const target = (letter || '').trim()[0] || '';
+      for (const [cat, val] of Object.entries(answers || {})) {
+        const word = String(val || '').trim();
+        const valid = word.length >= 2 && (!target || word.startsWith(target));
+        const score = valid ? 10 : 0;
+        totalScore += score;
+        results[cat] = { valid, score, reason: valid ? 'إجابة مقبولة' : 'لا تبدأ بالحرف المطلوب أو قصيرة' };
       }
-      return { total, details };
+      return { results, totalScore };
     },
 
-    /**
-     * توليد سؤال أو تحدي جديد باللهجة المصرية بدون تكرار
-     * @param {'truth'|'dare'|'trivia'|'audience'} type
-     * @param {string[]} usedList - الأسئلة السابقة لمنع التكرار
-     */
-    async generateQuestion(type = 'truth', usedList = []) {
-      const avoid = usedList.slice(-15).join(' | ');
-      try {
-        const labels = {
-          truth: 'سؤال صراحة جريء وممتع باللهجة المصرية',
-          dare: 'تحدي كوميدي وممتع يناسب روم صوتي أو أصدقاء باللهجة المصرية',
-          trivia: 'سؤال معلومات عامة شيّق مع 4 اختيارات وإجابة صحيحة',
-          audience: 'سؤال على طريقة "إجابة الجمهور" (حاجة معظم المصريين بيتفقوا عليها) مع أشهر إجابة'
-        };
-        const prompt = `ولّد عنصر واحد جديد للعبة جماعية: ${labels[type] || labels.truth}.
-تجنب تكرار: ${avoid || 'لا يوجد'}.
-رد بـ JSON فقط بهذا الشكل:
-{ "text": "النص هنا", "options": [], "answer": "" }`;
-        const result = await callGemini(prompt);
-        if (result && result.text) return result;
-      } catch (e) {
-        // Fallback محلي
+    async generateQuestion(type = 'trivia', topic = 'معلومات عامة') {
+      if (type === 'truth' || type === 'dare') {
+        const label = type === 'truth' ? 'صراحة' : 'تحدي';
+        const prompt = `اعطني سؤال "${label}" واحد ممتع ومناسب للشباب باللهجة المصرية، في سطر واحد فقط بدون مقدمات.`;
+        const text = await callGemini(prompt);
+        if (text) return text.trim();
+        const list = FALLBACK_QUESTIONS[type];
+        return list[Math.floor(Math.random() * list.length)];
       }
-      const bank = FALLBACK_DATA[type === 'dare' ? 'dare' : 'truth'];
-      const filtered = bank.filter((q) => !usedList.includes(q));
-      const pool = filtered.length ? filtered : bank;
-      const picked = pool[Math.floor(Math.random() * pool.length)];
-      return { text: picked, options: [], answer: '' };
+
+      const prompt = `اعطني سؤال اختيار من متعدد واحد عن "${topic}" باللغة العربية.
+أرجع JSON فقط بهذا الشكل:
+{"q": "السؤال", "options": ["خيار1", "خيار2", "خيار3", "خيار4"], "answer": "الإجابة الصحيحة"}`;
+
+      const raw = await callGemini(prompt);
+      if (raw) {
+        try {
+          const clean = raw.replace(/```json|```/g, '').trim();
+          return JSON.parse(clean);
+        } catch (e) {}
+      }
+      const list = FALLBACK_QUESTIONS.trivia;
+      return list[Math.floor(Math.random() * list.length)];
     }
   };
-})();
+
+  window.AIGamesEngine = AIGamesEngine;
+  loadApiKeyFromFirebase();
+})(window);
