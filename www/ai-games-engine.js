@@ -1,5 +1,5 @@
 /**
- * EL D5LA2 - AI Games Engine (Fixed & Upgraded)
+ * EL D5LA2 - AI Games Engine (Fixed for app_config/gemini_api_key)
  * يدعم: أوتوبيس كومبليت، صراحة أو تحدي، حرب المعرفة / إجابة الجمهور
  */
 (function () {
@@ -9,13 +9,13 @@
 
   let cachedKey = localStorage.getItem(KEY_STORAGE) || '';
 
-  // جلب مفتاح Gemini من Firebase Realtime Database
+  // جلب مفتاح Gemini من المسار الصحيح في Firebase: app_config/gemini_api_key
   async function getApiKey(forceRefresh = false) {
     if (cachedKey && !forceRefresh) return cachedKey;
 
     try {
       if (window.firebase && firebase.database) {
-        const snap = await firebase.database().ref('config/gemini_api_key').once('value');
+        const snap = await firebase.database().ref('app_config/gemini_api_key').once('value');
         const val = snap.val();
         if (val && typeof val === 'string' && val.trim().length > 10) {
           cachedKey = val.trim();
@@ -149,11 +149,6 @@
       return await getApiKey(true);
     },
 
-    /**
-     * تحكيم لعبة أوتوبيس كومبليت بالذكاء الاصطناعي
-     * @param {string} letter - الحرف المطلوب
-     * @param {Object} answers - { ولد: "...", بنت: "...", حيوان: "...", نبات: "...", جماد: "...", بلاد: "..." }
-     */
     async judgeBusComplete(letter, answers) {
       const safeLetter = (letter || '').trim();
       const entries = answers || {};
@@ -209,9 +204,6 @@
       }
     },
 
-    /**
-     * توليد سؤال لألعاب: truth (صراحة), dare (تحدي), trivia (اختيار من متعدد)
-     */
     async generateQuestion(type = 'trivia', topic = 'معلومات عامة') {
       try {
         if (type === 'truth' || type === 'dare') {
