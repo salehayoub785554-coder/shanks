@@ -35,6 +35,10 @@ jobs:
             cp android/app/google-services.json /tmp/google-services.json
           fi
 
+          if [ -f "debug.keystore" ]; then
+            cp debug.keystore /tmp/debug.keystore
+          fi
+
           if [ ! -f "android/gradlew" ]; then
             rm -rf android
             npx cap add android
@@ -51,13 +55,17 @@ jobs:
             cp -rf android-icons/* android/app/src/main/res/ || true
           fi
 
-          # Download the official AOSP standard debug.keystore (SHA1: 5E:8F:16:06:2E:A3:CD:2C:4A:D0:D5:47:87:6B:AA:6F:38:CA:BF:62:5)
-          rm -f android/app/debug.keystore ~/.android/debug.keystore ~/.config/.android/debug.keystore
-          mkdir -p ~/.android ~/.config/.android
-          curl -fL "https://raw.githubusercontent.com/appium/java-client/master/src/test/resources/debug.keystore" -o android/app/debug.keystore || \
-          curl -fL "https://android.googlesource.com/platform/sdk/+/master/files/debug.keystore?format=TEXT" | base64 -d > android/app/debug.keystore
-          cp android/app/debug.keystore ~/.android/debug.keystore
-          cp android/app/debug.keystore ~/.config/.android/debug.keystore
+          rm -f android/app/debug.keystore
+          if [ -f "/tmp/debug.keystore" ]; then
+            cp /tmp/debug.keystore android/app/debug.keystore
+            echo "SUCCESS: Using committed debug.keystore from repo!"
+          else
+            keytool -genkey -v -keystore android/app/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=ELD5LA2,O=Android,C=EG"
+            echo "GENERATED NEW debug.keystore"
+          fi
 
           node << 'EOF'
           const fs = require('fs');
@@ -198,6 +206,15 @@ jobs:
             }
           }
 
+          // 2.5 Inject AI Games Engine
+          if (fs.existsSync(htmlPath)) {
+            let html = fs.readFileSync(htmlPath, 'utf8');
+            if (!html.includes('ai-games-engine.js')) {
+              html = html.replace('</body>', '<script src="ai-games-engine.js"></script>\n</body>');
+              fs.writeFileSync(htmlPath, html);
+            }
+          }
+
           // 3. Update AndroidManifest.xml
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           if (fs.existsSync(manifestPath)) {
@@ -244,8 +261,10 @@ jobs:
           echo "=== ACTUAL APK CERTIFICATE SHA-1 ==="
           keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep "SHA1:"
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK & Keystore Artifact
         uses: actions/upload-artifact@v4
         with:
           name: el-d5la2-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/debug.keystore
