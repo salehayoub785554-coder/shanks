@@ -67,7 +67,7 @@ jobs:
           }
           EOF
 
-      - name: Inject AI Engine, Google Login & Friends/Invites Fix into www/index.html
+      - name: Inject AI Engine & Hook Native Google Login into www/index.html
         run: |
           node -e '
             const fs = require("fs");
@@ -75,7 +75,6 @@ jobs:
             const injection = `
           <script src="ai-games-engine.js"></script>
           <script>
-            // 1. تسجيل الدخول الأصلي بجوجل (Android Native)
             window.nativeGoogleLogin = async function() {
               try {
                 if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
@@ -98,63 +97,22 @@ jobs:
                 }
               } catch (err) {
                 console.error("nativeGoogleLogin error:", err);
+                alert("خطأ في تسجيل الدخول بجوجل: " + (err.message || JSON.stringify(err)));
                 throw err;
               }
             };
 
-            // 2. البحث عن صديق بالـ ID أو الاسم
-            window.searchFriendFixed = async function (query) {
-              const q = (query || "").trim();
-              if (!q) return [];
-              const snap = await firebase.database().ref("users").once("value");
-              const users = snap.val() || {};
-              const results = [];
-              for (const [uid, u] of Object.entries(users)) {
-                if (!u || uid === firebase.auth().currentUser?.uid) continue;
-                const shortId = String(u.shortId || u.id || "").trim();
-                const name = String(u.name || u.displayName || "").toLowerCase();
-                if (uid === q || shortId === q || name.includes(q.toLowerCase())) {
-                  results.push({ uid, ...u });
-                }
+            const _origPrompt = window.prompt;
+            window.prompt = function(message, defaultVal) {
+              if (typeof message === "string" && (message.includes("Gmail") || message.includes("بريدك"))) {
+                window.nativeGoogleLogin().catch(() => {});
+                return null;
               }
-              return results;
-            };
-
-            // 3. إرسال دعوة مباشرة لغرفة
-            window.sendRoomInviteFixed = async function (friendUid, roomId, gameName) {
-              const me = firebase.auth().currentUser;
-              if (!me || !friendUid || !roomId) return false;
-              const inviteRef = firebase.database().ref("invites/" + friendUid).push();
-              await inviteRef.set({
-                fromUid: me.uid,
-                fromName: me.displayName || "صديقك",
-                roomId: String(roomId),
-                gameName: String(gameName || "لعبة"),
-                timestamp: Date.now()
-              });
-              return true;
-            };
-
-            // 4. الاستماع للدعوات الواردة لحظياً
-            window.listenToInvitesFixed = function (onInviteReceived) {
-              if (!window.firebase || !firebase.auth) return;
-              firebase.auth().onAuthStateChanged((user) => {
-                if (!user) return;
-                const ref = firebase.database().ref("invites/" + user.uid);
-                ref.limitToLast(1).on("child_added", (snap) => {
-                  const inv = snap.val();
-                  if (!inv) return;
-                  if (Date.now() - (inv.timestamp || 0) > 120000) return;
-                  if (typeof onInviteReceived === "function") {
-                    onInviteReceived(inv, snap.key);
-                  }
-                  snap.ref.remove().catch(() => {});
-                });
-              });
+              return _origPrompt.apply(this, arguments);
             };
           </script>
           `;
-            if (!html.includes("window.searchFriendFixed")) {
+            if (!html.includes("window.nativeGoogleLogin")) {
               html = html.replace("</body>", injection + "\n</body>");
               fs.writeFileSync("www/index.html", html, "utf8");
             }
@@ -164,6 +122,25 @@ jobs:
         run: |
           rm -rf android
           npx cap add android
+
+      - name: Restore App Icon
+        run: |
+          ICON_SRC=""
+          for f in icon.png logo.png app-icon.png www/icon.png www/logo.png assets/icon.png images/icon.png img/icon.png; do
+            if [ -f "$f" ]; then ICON_SRC="$f"; break; fi
+          done
+          if [ -n "$ICON_SRC" ]; then
+            echo "Using icon: $ICON_SRC"
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp "$ICON_SRC" "$dir/ic_launcher.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_round.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png"
+              fi
+            done
+          else
+            echo "WARNING: No icon file found (icon.png / logo.png)."
+          fi
 
       - name: Copy google-services.json & debug.keystore
         run: |
